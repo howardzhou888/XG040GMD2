@@ -28,6 +28,7 @@ readonly ADD_LUCKY=false            # luci-app-lucky（DDNS + socat）
 readonly ADD_TAILSCALE=false        # luci-app-tailscale
 readonly ADD_OPENLIST=false         # luci-app-openlist2（alist/openlist 挂载）
 readonly ADD_SMARTDNS=false         # luci-app-smartdns
+readonly ADD_HARBOR_FILE=true       # luci-app-harbor-file（harbor 文件管理）
 
 # ---------------------------------------------------------
 # 插件清单——"开关 + 仓库 + 目录 + 分支"集中在这里
@@ -44,6 +45,7 @@ readonly PKG_LIST=(
   "luci-app-openlist2|${ADD_OPENLIST}|https://github.com/sbwml/luci-app-openlist2|main"
   "luci-app-smartdns|${ADD_SMARTDNS}|https://github.com/pymumu/luci-app-smartdns|master"
   "smartdns|${ADD_SMARTDNS}|https://github.com/pymumu/smartdns|master"
+  "luci-app-harbor-file|${ADD_HARBOR_FILE}|https://github.com/destan19/luci-app-harbor-file|master"
 )
 
 log()      { echo "[$(date '+%H:%M:%S')] $*"; }
@@ -233,6 +235,77 @@ if [ -d "$PKG_DIR/luci-app-daeuniverse" ] || [ -d "$PKG_DIR/honk" ] || [ -d "$PK
   endgroup
 fi
 
+# ================================================================
+# 集成 Nikki Concord —— 预编译 apk 解包进 files/ overlay
+# 仓库: user-7392/nikki-concord（原 lancecheney/nikki-concord）
+# 菜单: 服务 → Nikki Concord；含 Concord 内核 + Zashboard 面板 + 中文
+# 依赖(luci-base/rpcd-mod-ucode/ucode-mod-uci/ca-bundle/curl/yq/ip-full/
+#       jsonfilter/firewall4/nftables-json/kmod-inet-diag/kmod-nft-socket/
+#       kmod-nft-tproxy/kmod-tun/kmod-dummy) 已全部由机型配置覆盖
+# ================================================================
+group "集成 Nikki Concord (apk -> files overlay)"
+NIKKIC_DIR="$PKG_DIR/.nikkic-src"
+rm -rf "$NIKKIC_DIR"
+mkdir -p "$NIKKIC_DIR"
+
+NIKKIC_APK_URL=""
+# 优先取最新 release 的 aarch64_generic.apk
+for _i in 1 2 3; do
+  NIKKIC_APK_URL=$(curl -fsSL --retry 2 \
+    -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/repos/user-7392/nikki-concord/releases/latest" \
+    | python3 -c "import json,sys
+try:
+    data = json.load(sys.stdin)
+    print(next((a['browser_download_url'] for a in data.get('assets', [])
+                if a.get('name', '').endswith('_aarch64_generic.apk')), ''))
+except Exception:
+    print('')" 2>/dev/null || true)
+  [ -n "$NIKKIC_APK_URL" ] && break
+  sleep 5
+done
+# API 不可用时回退到已知可用版本
+if [ -z "$NIKKIC_APK_URL" ]; then
+  NIKKIC_APK_URL="https://github.com/user-7392/nikki-concord/releases/download/v0.1.0-r51-lgbm/luci-app-nikki-concord-0.1.0l-r51_aarch64_generic.apk"
+  log "  ↷ API 不可用，回退固定版本: r51"
+fi
+
+curl -fsSL --retry 3 -o "$NIKKIC_DIR/nikkic.apk" "$NIKKIC_APK_URL"
+[ -s "$NIKKIC_DIR/nikkic.apk" ] || die "Nikki Concord apk 下载失败"
+# 大小合理性检查（>10MB，正常约 19MB）
+_apk_size=$(stat -c %s "$NIKKIC_DIR/nikkic.apk" 2>/dev/null || echo 0)
+[ "$_apk_size" -gt 10485760 ] || die "Nikki Concord apk 异常过小: ${_apk_size} 字节"
+
+# 解包到临时目录（apk = gzip tar），剔除控制文件后并入 files/ overlay
+rm -rf "$NIKKIC_DIR/root"
+mkdir -p "$NIKKIC_DIR/root"
+tar -xzf "$NIKKIC_DIR/nikkic.apk" -C "$NIKKIC_DIR/root"
+
+FILES_DIR="${GITHUB_WORKSPACE:-$(pwd)}/files"
+for _item in etc lib usr www; do
+  if [ -d "$NIKKIC_DIR/root/$_item" ]; then
+    mkdir -p "$FILES_DIR/$_item"
+    cp -a "$NIKKIC_DIR/root/$_item/." "$FILES_DIR/$_item/"
+  fi
+done
+chmod +x "$FILES_DIR"/etc/init.d/nikkic 2>/dev/null || true
+chmod +x "$FILES_DIR"/etc/nikkic/scripts/*.sh 2>/dev/null || true
+chmod +x "$FILES_DIR"/etc/uci-defaults/* 2>/dev/null || true
+
+# apk 的 .post-install 在解包安装时不执行，这里用 uci-defaults 兜底：
+# 文件名 99zz 保证排在包内 99_firewall_nikkic / 99_init_nikkic 之后执行
+cat > "$FILES_DIR/etc/uci-defaults/99zz-enable-nikkic" <<'EOF'
+#!/bin/sh
+/etc/nikkic/scripts/first-boot.sh >/dev/null 2>&1 || true
+/etc/nikkic/scripts/firewall-register.sh >/dev/null 2>&1 || true
+/etc/init.d/nikkic enable 2>/dev/null || true
+exit 0
+EOF
+chmod +x "$FILES_DIR/etc/uci-defaults/99zz-enable-nikkic"
+rm -rf "$NIKKIC_DIR"
+log "  ✅ Nikki Concord 已解包集成 (luci-app-nikkic)"
+endgroup
+
 # OpenClash update to latest version
 rm -rf feeds/luci/applications/luci-app-openclash
 git clone --depth=1 -b dev https://github.com/vernesong/OpenClash.git \
@@ -270,7 +343,7 @@ endgroup
 
 group "必装插件硬校验"
 # config 里已写 =y 的包都必须出现在索引里，否则 defconfig 会静默剔除
-CRITICAL_PKGS=(luci-app-airoha-npu luci-app-daeuniverse)
+CRITICAL_PKGS=(luci-app-airoha-npu luci-app-daeuniverse luci-app-harbor-file)
 
 [ -f feeds/luci/luci.mk ] || die "feeds/luci/luci.mk 缺失，LuCI app 无法解析"
 

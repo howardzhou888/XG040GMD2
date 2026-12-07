@@ -27,7 +27,7 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   REPO_BRANCH: ${{ github.event.inputs.branch || 'master' }}
   SOC: ${{ github.event.inputs.soc || 'an7581' }}
-  PROFILE: ${{ github.event.inputs.profile || 'fiberhome_hg5585f-ct' }}
+  PROFILE: ${{ github.event.inputs.profile || 'nokia_xg-040g-md-ubi' }}
   BUILD_SCOPE: ${{ github.event.inputs.scope || 'firmware' }}
   IGNORE_CACHE: ${{ github.event.inputs.ignore_cache || 'false' }}
   FW_BUILD_TIME: ''                 # 留空 = 自动取构建时时间（Asia/Shanghai）
@@ -64,7 +64,7 @@ on:
       profile:
         description: '机型 profile (all=全机型编译)'
         required: true
-        default: 'nokia_xg-040g-mf-ubi'
+        default: 'nokia_xg-040g-md-ubi'
         type: choice
         options:
           - fiberhome_hg5585f-cu
@@ -83,7 +83,7 @@ on:
       proxy:
         description: '代理插件变体 (openclash / dae / 留空=都不装)'
         required: false
-        default: ''
+        default: 'daeuniverse-honk'
         type: choice
         options:
           - ''
@@ -880,6 +880,22 @@ jobs:
             echo "Release 中无匹配缓存"
           fi
 
+          # ---------- 上游回退：本仓库无匹配缓存时尝试上游 ztb666ai/Actions-OpenWrt-AN758X ----------
+          # 上游与 fork 克隆同一 ponwrt 源码，tools/toolchain 哈希命中即可直接复用工具链
+          if [ "${{ steps.release-restore.outputs.restored }}" != "true" ]; then
+            echo "尝试从上游 ztb666ai/Actions-OpenWrt-AN758X 复用工具链缓存..."
+            if gh release view toolchain-cache --repo ztb666ai/Actions-OpenWrt-AN758X \
+                 --json assets -q '.assets[].name' 2>/dev/null | grep -qx "$ASSET_NAME"; then
+              echo "从上游 Release 下载工具链: $ASSET_NAME"
+              gh release download toolchain-cache --repo ztb666ai/Actions-OpenWrt-AN758X -p "$ASSET_NAME" -D .
+              tar -I unzstd -xf "$ASSET_NAME" || tar -xf "$ASSET_NAME"
+              rm -f "$ASSET_NAME"
+              echo "restored=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "上游 Release 也无匹配缓存，将冷编译工具链"
+            fi
+          fi
+
       # =========================================================
       # 12. 处理工具链
       # =========================================================
@@ -1308,17 +1324,11 @@ jobs:
           make_latest: false
           # 不同机型产物后缀不同，缺哪种都别让这一步失败
           fail_on_unmatched_files: false
+          # 本变体只发布 XG-040G-MD 的 UBI 固件（sysupgrade.itb）+ 校验清单
           files: |
-            ${{ env.FIRMWARE }}/*.bin
-            ${{ env.FIRMWARE }}/*.ubi
-            ${{ env.FIRMWARE }}/*.img
-            ${{ env.FIRMWARE }}/*.img.gz
-            ${{ env.FIRMWARE }}/*.itb
-            ${{ env.FIRMWARE }}/*.fit
-            ${{ env.FIRMWARE }}/*.trx
-            ${{ env.FIRMWARE }}/*.tar.gz
+            ${{ env.FIRMWARE }}/*-squashfs-sysupgrade.itb
             ${{ env.FIRMWARE }}/*.manifest
-            ${{ env.FIRMWARE }}/*.json
+            ${{ env.FIRMWARE }}/profiles.json
   
       # =========================================================
       # 23. 清理旧记录

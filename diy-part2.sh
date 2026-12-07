@@ -15,7 +15,7 @@ set -euo pipefail
 
 # ---- 可调参数（均有默认值，可用环境变量覆盖，不必改代码）----
 LAN_IP="${LAN_IP:-192.168.2.1}"                     # [10] 默认 LAN IP
-LAN_HOSTNAME="${LAN_HOSTNAME:-ZtbWrt}"              # [10] 默认主机名
+LAN_HOSTNAME="${LAN_HOSTNAME:-XG-040G-MD}"          # [10] 默认主机名（LuCI 概览页显示）
 ENABLE_USB_OPT_MOUNT="${ENABLE_USB_OPT_MOUNT:-1}"   # [7.7] USB 自动挂载 /opt 开关
 ENABLE_SYSCTL_TUNING="${ENABLE_SYSCTL_TUNING:-1}"   # [7.9] sysctl 调优开关
 
@@ -151,6 +151,27 @@ must_replace(
     "\\g<1>'Asia/Shanghai'",
     "zonename",
 )
+# NTP 候选服务器（中国大陆优先）
+must_replace(
+    r"add_list system\.ntp\.server='time\.apple\.com'",
+    "add_list system.ntp.server='ntp.ntsc.ac.cn'",
+    "ntp 1",
+)
+must_replace(
+    r"add_list system\.ntp\.server='time1\.google\.com'",
+    "add_list system.ntp.server='ntp1.aliyun.com'",
+    "ntp 2",
+)
+must_replace(
+    r"add_list system\.ntp\.server='time\.cloudflare\.com'",
+    "add_list system.ntp.server='cn.pool.ntp.org'",
+    "ntp 3",
+)
+must_replace(
+    r"add_list system\.ntp\.server='pool\.ntp\.org'",
+    "add_list system.ntp.server='time.cloudflare.com'",
+    "ntp 4",
+)
 open(p, "w", encoding="utf-8").write(s)
 print("config_generate patched OK: LAN=" + lan_ip
       + " hostname=" + hostname + " TZ=Asia/Shanghai (CST-8)")
@@ -180,6 +201,30 @@ exit 0
 EOF
 chmod +x files/etc/uci-defaults/99-timezone-cn
 echo "✅ [10.5] uci-defaults 99-timezone-cn 已写入"
+
+# ================================================================
+# [10.6] uci-defaults 99-custom-settings —— 主机名 / NTP / LuCI 中文
+# 保配置升级或恢复出厂后也强制生效
+# ================================================================
+cat > files/etc/uci-defaults/99-custom-settings <<'EOF'
+#!/bin/sh
+# 主机名（LuCI 概览页显示）
+uci -q set system.@system[0].hostname='XG-040G-MD'
+# NTP 候选服务器（中国大陆优先）
+uci -q delete system.ntp.server
+uci -q add_list system.ntp.server='ntp.ntsc.ac.cn'
+uci -q add_list system.ntp.server='ntp1.aliyun.com'
+uci -q add_list system.ntp.server='cn.pool.ntp.org'
+uci -q add_list system.ntp.server='time.cloudflare.com'
+uci -q commit system
+# LuCI 界面默认简体中文
+[ -f /etc/config/luci ] || touch /etc/config/luci
+uci -q set luci.main.lang='zh_cn'
+uci -q commit luci
+exit 0
+EOF
+chmod +x files/etc/uci-defaults/99-custom-settings
+echo "✅ [10.6] uci-defaults 99-custom-settings 已写入 (主机名/NTP/LuCI中文)"
 
 # ================================================================
 # zoneinfo-asia —— 亚洲时区数据库（LuCI 时区显示/切换需要）
