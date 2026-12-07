@@ -281,7 +281,12 @@ rm -rf "$NIKKIC_DIR/root"
 mkdir -p "$NIKKIC_DIR/root"
 tar -xzf "$NIKKIC_DIR/nikkic.apk" -C "$NIKKIC_DIR/root"
 
-FILES_DIR="${GITHUB_WORKSPACE:-$(pwd)}/files"
+# 关键：必须写构建树 overlay（本脚本由 workflow 以 cwd=$BUILD_ROOT/openwrt 调用，
+# $(pwd)/files 即 /workdir/openwrt/files）。绝不能写 $GITHUB_WORKSPACE/files——
+# ponwrt 源码（ztb666ai/ponwrt master）自带顶层 files/，step6 的
+# cp -r "$GITHUB_WORKSPACE/files" files 会因目标已存在而嵌套成 files/files/，
+# 最终所有 overlay 文件被原样拷进 rootfs 的 /files/ 下而无法生效。
+FILES_DIR="$(pwd)/files"
 for _item in etc lib usr www; do
   if [ -d "$NIKKIC_DIR/root/$_item" ]; then
     mkdir -p "$FILES_DIR/$_item"

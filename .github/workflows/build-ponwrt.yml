@@ -468,7 +468,14 @@ jobs:
       - name: Load custom configuration
         run: |
           cd "$BUILD_ROOT/openwrt"
-          [ -e "$GITHUB_WORKSPACE/files" ] && cp -r "$GITHUB_WORKSPACE/files" files
+          # 内容级合并：files/ 在 ponwrt 源码里自带（etc/lib/sbin/usr/www），
+          # cp -r 遇已存在目标会嵌套成 files/files/，导致 overlay 全部落到 rootfs /files/ 下
+          [ -e "$GITHUB_WORKSPACE/files" ] && cp -a "$GITHUB_WORKSPACE/files/." files/
+          # 防御：历史遗留的嵌套目录一律摊平后删除
+          if [ -d files/files ]; then
+            cp -a files/files/. files/
+            rm -rf files/files
+          fi
 
           # git 可能在 checkout 时丢掉 exec bit，rpcd 就执行不了 tempinfo
           [ -d files/sbin ] && chmod +x files/sbin/* 2>/dev/null
