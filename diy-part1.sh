@@ -45,7 +45,7 @@ readonly PKG_LIST=(
   "luci-app-openlist2|${ADD_OPENLIST}|https://github.com/sbwml/luci-app-openlist2|main"
   "luci-app-smartdns|${ADD_SMARTDNS}|https://github.com/pymumu/luci-app-smartdns|master"
   "smartdns|${ADD_SMARTDNS}|https://github.com/pymumu/smartdns|master"
-  "luci-app-harbor-file|${ADD_HARBOR_FILE}|https://github.com/destan19/luci-app-harbor-file|master"
+  "luci-app-harbor-file|${ADD_HARBOR_FILE}|https://github.com/destan19/luci-app-harbor-file|main"
 )
 
 log()      { echo "[$(date '+%H:%M:%S')] $*"; }
