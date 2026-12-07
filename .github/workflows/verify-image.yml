@@ -25,41 +25,40 @@ jobs:
             -p "*-squashfs-sysupgrade.itb" -D .
           IMG=$(ls *-squashfs-sysupgrade.itb | head -1)
           echo "镜像: $IMG ($(stat -c %s "$IMG") bytes)"
-          sha256sum "$IMG"
 
-          # 定位 FIT 内的 rootfs（squashfs 魔数 hsqs）
           python3 - <<'PY'
-          data = open([f for f in __import__('os').listdir('.') if f.endswith('.itb')][0], 'rb').read()
+          import os, struct
+          data = open([f for f in os.listdir('.') if f.endswith('.itb')][0], 'rb').read()
           idx = data.find(b'hsqs')
           assert idx > 0, '未找到 squashfs 魔数'
-          import struct
-          # squashfs superblock: magic(4) inodes(4) mkfs_time(4) block_size(4) frags(4)
-          # comp(2) ... bytes_used 在 offset 40 (8字节)
           bytes_used = struct.unpack_from('<Q', data, idx + 40)[0]
-          print(f'rootfs 偏移: {idx} (0x{idx:x}), bytes_used: {bytes_used}')
+          print(f'rootfs 偏移: 0x{idx:x}, bytes_used: {bytes_used}')
           with open('rootfs.bin', 'wb') as f:
               f.write(data[idx: idx + bytes_used])
           PY
 
-          echo "===== rootfs squashfs 信息 ====="
-          unsquashfs -s rootfs.bin | head -12
+          unsquashfs -l rootfs.bin > listing.txt 2>/dev/null
+          echo "总条目: $(wc -l < listing.txt)"
 
-          echo "===== Nikki Concord (nikkic) 文件清单 ====="
-          unsquashfs -l rootfs.bin 2>/dev/null | grep -c nikkic || true
-          unsquashfs -l rootfs.bin 2>/dev/null | grep nikkic | grep -E 'init.d|config/|menu.d|concord|ucode/luci.nikkic|scripts/core.sh' || true
+          echo "===== A. rootfs 下 /files/ 的全部一级结构 ====="
+          grep -E 'squashfs-root/files/' listing.txt | sed 's|squashfs-root/files/||' | cut -d/ -f1 | sort | uniq -c
+          echo "===== A2. rootfs /files/etc 二级结构 ====="
+          grep -E 'squashfs-root/files/etc/' listing.txt | sed 's|squashfs-root/files/etc/||' | cut -d/ -f1 | sort | uniq -c
 
-          echo "===== 关键插件目录抽查 ====="
-          unsquashfs -l rootfs.bin 2>/dev/null | grep -E 'luci-app-harbor-file|luci-app-autoreboot|luci-app-ttyd|luci-app-daeuniverse' | head -10 || true
+          echo "===== B. 正确位置检查 /etc/init.d/nikkic 等 ====="
+          for p in etc/init.d/nikkic etc/config/nikkic etc/uci-defaults/99zz-enable-nikkic \
+                   usr/libexec/nikkic/concord.gz usr/share/luci/menu.d/luci-app-nikkic.json \
+                   sbin/tempinfo etc/uci-defaults/99-custom-settings etc/uci-defaults/99-timezone-cn \
+                   etc/hotplug.d/block/40-mount-opt usr/bin/mount-opt; do
+            if grep -qx "squashfs-root/$p" listing.txt; then
+              echo "  ✅ /$p"
+            else
+              echo "  ❌ /$p 缺失"
+            fi
+          done
 
-          echo "===== 抽取实际文件验证内容 ====="
-          rm -rf /tmp/rootfs && unsquashfs -f -q -d /tmp/rootfs rootfs.bin \
-            etc/init.d/nikkic \
-            usr/share/luci/menu.d/luci-app-nikkic.json \
-            etc/config/nikkic >/dev/null 2>&1 || true
-          echo "--- /etc/init.d/nikkic (前 12 行) ---"
-          head -12 /tmp/rootfs/etc/init.d/nikkic 2>/dev/null || echo "(抽取失败)"
-          echo "--- LuCI 菜单项 nikkic ---"
-          cat /tmp/rootfs/usr/share/luci/menu.d/luci-app-nikkic.json 2>/dev/null | head -30 || echo "(未找到)"
+          echo "===== C. /etc/uci-defaults 实际内容 ====="
+          grep 'squashfs-root/etc/uci-defaults/' listing.txt || echo "(空)"
 
-          echo "===== 校验 concord 内核二进制存在 ====="
-          unsquashfs -l rootfs.bin 2>/dev/null | grep -E 'usr/libexec/nikkic/(concord|core-version)' || echo "未找到 concord 二进制"
+          echo "===== D. nikkic 文件总数与位置分布 ====="
+          grep nikkic listing.txt | sed 's|squashfs-root/||' | cut -d/ -f1-2 | sort | uniq -c | sort -rn | head
